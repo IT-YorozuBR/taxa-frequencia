@@ -9,8 +9,14 @@ interface AttendanceTableProps {
   date: string
   prevDate: string
   readOnly?: boolean
-  onCellChange: (deptKey: string, shift: Shift, field: 'quadro' | 'plannedAbsence' | 'unplannedAbsence' | 'indeterminateAbsence', value: number) => void
+  // permissão por setor (admin / grupo dono); sem ela, vale só readOnly
+  canEditDept?: (deptKey: string) => boolean
+  onCellChange: (deptKey: string, shift: Shift, field: AttendanceField, value: number) => void
+  // quando informado, as células dos setores viram botões clicáveis (usado na tela de auditoria)
+  onCellClick?: (deptKey: string, shift: Shift, field: AttendanceField) => void
 }
+
+export type AttendanceField = 'quadro' | 'plannedAbsence' | 'unplannedAbsence' | 'indeterminateAbsence'
 
 function getSD(data: DeptShiftData, key: string, shift: Shift): ShiftData {
   return data[key]?.[shift] ?? emptyShift()
@@ -40,7 +46,8 @@ interface ShiftCellsProps {
   editable: boolean
   deptKey?: string
   shift?: Shift
-  onCellChange?: (d: string, s: Shift, f: 'quadro' | 'plannedAbsence' | 'unplannedAbsence' | 'indeterminateAbsence', v: number) => void
+  onCellChange?: (d: string, s: Shift, f: AttendanceField, v: number) => void
+  onCellClick?: (d: string, s: Shift, f: AttendanceField) => void
 }
 
 function ShiftCells({
@@ -49,9 +56,22 @@ function ShiftCells({
   deptKey,
   shift,
   onCellChange,
+  onCellClick,
 }: ShiftCellsProps) {
   const rate = calcAttendanceRate(sd)
-  
+
+  const readValue = (field: AttendanceField) =>
+    onCellClick && deptKey && shift ? (
+      <button
+        type="button"
+        onClick={() => onCellClick(deptKey, shift, field)}
+        className="w-full rounded px-2 py-0.5 text-blue-700 underline decoration-dotted underline-offset-2 hover:bg-blue-100"
+        title="Ver histórico de alterações"
+      >
+        {sd[field] || 0}
+      </button>
+    ) : <span>{sd[field] || 0}</span>
+
   return (
     <>
       <td className="border border-gray-300 text-center px-2 py-2 min-w-[60px] text-sm font-medium">
@@ -60,7 +80,7 @@ function ShiftCells({
             value={sd.quadro}
             onChange={v => onCellChange(deptKey, shift, 'quadro', v)}
           />
-        ) : <span>{sd.quadro || 0}</span>}
+        ) : readValue('quadro')}
       </td>
       <td className="border border-gray-300 text-center px-2 py-2 min-w-[60px] text-sm font-medium">
         {editable && deptKey && shift && onCellChange ? (
@@ -68,7 +88,7 @@ function ShiftCells({
             value={sd.plannedAbsence}
             onChange={v => onCellChange(deptKey, shift, 'plannedAbsence', v)}
           />
-        ) : <span>{sd.plannedAbsence || 0}</span>}
+        ) : readValue('plannedAbsence')}
       </td>
       <td className="border border-gray-300 text-center px-2 py-2 min-w-[60px] text-sm font-medium">
         {editable && deptKey && shift && onCellChange ? (
@@ -76,7 +96,7 @@ function ShiftCells({
             value={sd.unplannedAbsence}
             onChange={v => onCellChange(deptKey, shift, 'unplannedAbsence', v)}
           />
-        ) : <span>{sd.unplannedAbsence || 0}</span>}
+        ) : readValue('unplannedAbsence')}
       </td>
       <td className="border border-gray-300 text-center px-2 py-2 min-w-[60px] text-sm font-medium">
         {editable && deptKey && shift && onCellChange ? (
@@ -84,7 +104,7 @@ function ShiftCells({
             value={sd.indeterminateAbsence}
             onChange={v => onCellChange(deptKey, shift, 'indeterminateAbsence', v)}
           />
-        ) : <span>{sd.indeterminateAbsence || 0}</span>}
+        ) : readValue('indeterminateAbsence')}
       </td>
       <td className={`border border-gray-300 text-center px-2 py-2 min-w-[76px] text-sm font-bold ${pctColor(rate)}`}>
         {fmtPct(rate)}
@@ -93,7 +113,7 @@ function ShiftCells({
   )
 }
 
-export default function AttendanceTable({ data, date, prevDate, readOnly = false, onCellChange }: AttendanceTableProps) {
+export default function AttendanceTable({ data, date, prevDate, readOnly = false, canEditDept, onCellChange, onCellClick }: AttendanceTableProps) {
   return (
     <div className="overflow-auto rounded-xl shadow border border-gray-300 max-h-[88vh]">
       <table className="text-sm border-collapse w-full">
@@ -162,10 +182,11 @@ export default function AttendanceTable({ data, date, prevDate, readOnly = false
                       <ShiftCells 
                         key={s.key} 
                         sd={sd} 
-                        editable={!readOnly} 
+                        editable={!readOnly && (canEditDept?.(r.key) ?? true)}
                         deptKey={r.key} 
                         shift={s.key} 
                         onCellChange={onCellChange}
+                        onCellClick={onCellClick}
                       />
                     )
                   })}

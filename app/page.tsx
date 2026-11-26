@@ -15,6 +15,7 @@ import {
   isSunday,
 } from '@/lib/utils'
 import { ALL_LEAF_KEYS } from '@/lib/structure'
+import { canEditDept, userGroupLabel } from '@/lib/permissions'
 
 function todayStr() {
   return toLocalDateStr(new Date())
@@ -29,6 +30,19 @@ export default function Home() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [loadedAt, setLoadedAt] = useState<Date | null>(null)
+  // null enquanto carrega: tudo somente leitura até saber quem é o usuário
+  const [me, setMe] = useState<{ role: string; group: string | null } | null>(null)
+
+  useEffect(() => {
+    fetch('/api/auth/me', { cache: 'no-store' })
+      .then(r => r.json())
+      .then(d => setMe(d.user ? { role: d.user.role, group: d.user.group ?? null } : null))
+      .catch(() => setMe(null))
+  }, [])
+  const canEdit = useCallback(
+    (deptKey: string) => (me ? canEditDept(me.role, me.group, deptKey) : false),
+    [me]
+  )
 
   const prevDate = getPrevDayStr(selectedDate)
   const sunday = isSunday(selectedDate)
@@ -249,6 +263,14 @@ export default function Home() {
         </div>
       )}
 
+      {me && me.role !== 'admin' && (
+        <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+          {me.group
+            ? `Você pode editar apenas o grupo ${userGroupLabel(me.group)}; os demais ficam somente leitura.`
+            : 'Sua conta não está associada a nenhum grupo: a tabela fica somente leitura. Peça a um administrador.'}
+        </div>
+      )}
+
       {loading ? (
         <div className="flex items-center justify-center py-20 text-gray-400">
           <svg className="animate-spin h-8 w-8 mr-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
@@ -264,6 +286,7 @@ export default function Home() {
             date={selectedDate}
             prevDate={prevDate}
             readOnly={sunday}
+            canEditDept={canEdit}
             onCellChange={handleCellChange}
           />
 

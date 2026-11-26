@@ -1,16 +1,34 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { chartShiftDates } from '@/lib/utils'
+import { ALL_LEAF_KEYS } from '@/lib/structure'
 
 export async function GET(req: NextRequest) {
   const endDate = req.nextUrl.searchParams.get('endDate')
-  const days = parseInt(req.nextUrl.searchParams.get('days') ?? '30', 10)
+  const startDate = req.nextUrl.searchParams.get('startDate')
+  const dept = req.nextUrl.searchParams.get('dept') // opcional: filtra um setor
+  const rawDays = parseInt(req.nextUrl.searchParams.get('days') ?? '30', 10)
+  const days = Number.isFinite(rawDays) ? Math.min(Math.max(rawDays, 1), 366) : 30
 
   if (!endDate) return NextResponse.json({ error: 'endDate required' }, { status: 400 })
+  if (dept && !ALL_LEAF_KEYS.includes(dept)) {
+    return NextResponse.json({ error: 'dept inválido' }, { status: 400 })
+  }
 
   const end = new Date(endDate + 'T00:00:00.000Z')
   const start = new Date(end)
-  start.setDate(start.getDate() - days + 1)
+  if (startDate) {
+    const s = new Date(startDate + 'T00:00:00.000Z')
+    if (isNaN(s.getTime()) || s > end) {
+      return NextResponse.json({ error: 'startDate inválido' }, { status: 400 })
+    }
+    // limita o período a 366 dias
+    const maxStart = new Date(end)
+    maxStart.setDate(maxStart.getDate() - 365)
+    start.setTime(Math.max(s.getTime(), maxStart.getTime()))
+  } else {
+    start.setDate(start.getDate() - days + 1)
+  }
 
   // Busca um intervalo estendido (3 dias a mais pra trás) pra garantir que
   // o dia útil anterior de qualquer dia do range (ex.: segunda → sexta,
@@ -21,6 +39,7 @@ export async function GET(req: NextRequest) {
   const records = await prisma.dailyAttendance.findMany({
     where: {
       date: { gte: fetchStart, lte: end },
+      ...(dept ? { departmentKey: dept } : {}),
     },
     orderBy: { date: 'asc' },
   })

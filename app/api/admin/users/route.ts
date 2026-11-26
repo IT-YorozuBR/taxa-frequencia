@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from 'next/server'
 import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/prisma'
 import { logAudit } from '@/lib/audit'
+import { isUserGroup } from '@/lib/permissions'
 
 // Reached only through middleware, which already enforced role === 'admin'
 // for every /api/admin/* path — no extra check needed here.
 
 export async function GET() {
   const users = await prisma.user.findMany({
-    select: { id: true, username: true, role: true, createdAt: true },
+    select: { id: true, username: true, role: true, group: true, createdAt: true },
     orderBy: { createdAt: 'asc' },
   })
   return NextResponse.json(users)
@@ -16,7 +17,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const { username, password, role } = await req.json()
+    const { username, password, role, group } = await req.json()
 
     if (!username || !password) {
       return NextResponse.json({ error: 'Usuário e senha são obrigatórios' }, { status: 400 })
@@ -25,6 +26,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'A senha deve ter pelo menos 6 caracteres' }, { status: 400 })
     }
     const normalizedRole = role === 'admin' ? 'admin' : 'user'
+    if (group != null && group !== '' && !isUserGroup(group)) {
+      return NextResponse.json({ error: 'Grupo inválido' }, { status: 400 })
+    }
+    // admin edita tudo, então grupo só faz sentido para usuário comum
+    const normalizedGroup = normalizedRole === 'user' && isUserGroup(group) ? group : null
 
     const existing = await prisma.user.findUnique({ where: { username } })
     if (existing) {
@@ -33,8 +39,8 @@ export async function POST(req: NextRequest) {
 
     const passwordHash = await bcrypt.hash(password, 10)
     const user = await prisma.user.create({
-      data: { username, passwordHash, role: normalizedRole },
-      select: { id: true, username: true, role: true, createdAt: true },
+      data: { username, passwordHash, role: normalizedRole, group: normalizedGroup },
+      select: { id: true, username: true, role: true, group: true, createdAt: true },
     })
 
     await logAudit({
@@ -42,7 +48,7 @@ export async function POST(req: NextRequest) {
       username: req.headers.get('x-user-username') ?? 'desconhecido',
       action: 'user.create',
       target: username,
-      details: { role: normalizedRole },
+      details: { role: normalizedRole, group: normalizedGroup },
     })
 
     return NextResponse.json(user, { status: 201 })

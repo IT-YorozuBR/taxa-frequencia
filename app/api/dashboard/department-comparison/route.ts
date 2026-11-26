@@ -14,7 +14,8 @@ const GROUPS: { label: string; keys: string[] }[] = [
   { label: 'PROD',   keys: ['mont', 'pint', 'pick'] },
   { label: 'OUTROS', keys: ['adm', 'rh', 'fin', 'ti', 'sst'] },
   { label: 'PCP',    keys: ['log', 'comp', 'com'] },
-  { label: 'PRENSA', keys: ['prensa', 'cald', 'ferr'] },
+  { label: 'PRENSA', keys: ['prensa'] },
+  { label: 'FERRAMENTARIA', keys: ['cald', 'ferr'] },
 ]
 
 function calcRate(records: { quadro: number; plannedAbsence: number; unplannedAbsence: number; indeterminateAbsence: number }[], keys: string[], allRecords: typeof records & { departmentKey: string }[]) {

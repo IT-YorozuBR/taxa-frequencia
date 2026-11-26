@@ -2,11 +2,13 @@
 
 import React, { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
+import { USER_GROUPS } from '@/lib/permissions'
 
 interface AdminUser {
   id: string
   username: string
   role: 'admin' | 'user'
+  group: string | null
   createdAt: string
 }
 
@@ -17,6 +19,7 @@ export default function AdminPage() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [role, setRole] = useState<'admin' | 'user'>('user')
+  const [group, setGroup] = useState('')
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState('')
 
@@ -48,7 +51,7 @@ export default function AdminPage() {
       const res = await fetch('/api/admin/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password, role }),
+        body: JSON.stringify({ username, password, role, group }),
       })
       const data = await res.json()
       if (!res.ok) {
@@ -58,10 +61,25 @@ export default function AdminPage() {
       setUsername('')
       setPassword('')
       setRole('user')
+      setGroup('')
       await fetchUsers()
     } finally {
       setCreating(false)
     }
+  }
+
+  const handleGroupChange = async (id: string, newGroup: string) => {
+    const res = await fetch(`/api/admin/users/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ group: newGroup }),
+    })
+    if (!res.ok) {
+      const data = await res.json()
+      alert(data.error ?? 'Erro ao trocar grupo')
+      return
+    }
+    await fetchUsers()
   }
 
   const handleDelete = async (id: string, uname: string) => {
@@ -182,6 +200,21 @@ export default function AdminPage() {
               <option value="admin">Administrador</option>
             </select>
           </div>
+          {role === 'user' && (
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Grupo (pode editar)</label>
+              <select
+                value={group}
+                onChange={e => setGroup(e.target.value)}
+                className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">Nenhum (somente leitura)</option>
+                {USER_GROUPS.map(g => (
+                  <option key={g.key} value={g.key}>{g.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <button
             type="submit"
             disabled={creating}
@@ -204,6 +237,7 @@ export default function AdminPage() {
               <tr className="bg-gray-50">
                 <th className="text-left px-3 py-2 font-semibold text-gray-500 border border-gray-200">Usuário</th>
                 <th className="text-left px-3 py-2 font-semibold text-gray-500 border border-gray-200">Papel</th>
+                <th className="text-left px-3 py-2 font-semibold text-gray-500 border border-gray-200">Grupo</th>
                 <th className="text-left px-3 py-2 font-semibold text-gray-500 border border-gray-200">Criado em</th>
                 <th className="text-center px-3 py-2 font-semibold text-gray-500 border border-gray-200">Ações</th>
               </tr>
@@ -219,6 +253,22 @@ export default function AdminPage() {
                       }`}>
                         {u.role === 'admin' ? 'Administrador' : 'Usuário'}
                       </span>
+                    </td>
+                    <td className="px-3 py-2 border border-gray-200">
+                      {u.role === 'admin' ? (
+                        <span className="text-xs text-gray-400">Todos</span>
+                      ) : (
+                        <select
+                          value={u.group ?? ''}
+                          onChange={e => handleGroupChange(u.id, e.target.value)}
+                          className="border border-gray-300 rounded-lg px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          <option value="">Nenhum (somente leitura)</option>
+                          {USER_GROUPS.map(g => (
+                            <option key={g.key} value={g.key}>{g.label}</option>
+                          ))}
+                        </select>
+                      )}
                     </td>
                     <td className="px-3 py-2 border border-gray-200 text-gray-500">{fmtDate(u.createdAt)}</td>
                     <td className="px-3 py-2 border border-gray-200 text-center whitespace-nowrap">
@@ -238,7 +288,7 @@ export default function AdminPage() {
                   </tr>
                   {resetId === u.id && (
                     <tr className="bg-blue-50">
-                      <td colSpan={4} className="px-3 py-3 border border-gray-200">
+                      <td colSpan={5}className="px-3 py-3 border border-gray-200">
                         <form onSubmit={e => handleResetPassword(e, u.id)} className="flex flex-wrap items-end gap-3">
                           <div>
                             <label className="block text-xs font-medium text-gray-600 mb-1">

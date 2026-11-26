@@ -6,6 +6,7 @@ export type AuditAction =
   | 'user.create'
   | 'user.delete'
   | 'user.password_reset'
+  | 'user.group_change'
   | 'user.change_password'
 
 interface LogAuditParams {

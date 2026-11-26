@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/prisma'
 import { logAudit } from '@/lib/audit'
+import { isUserGroup } from '@/lib/permissions'
 
 // Reached only through middleware, which already enforced role === 'admin'.
 
@@ -9,15 +10,39 @@ import { logAudit } from '@/lib/audit'
 // that returns a user's password or hash anywhere in the app.
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const { password } = await req.json()
-
-    if (!password || String(password).length < 6) {
-      return NextResponse.json({ error: 'A senha deve ter pelo menos 6 caracteres' }, { status: 400 })
-    }
+    const body = await req.json()
+    const { password } = body
 
     const target = await prisma.user.findUnique({ where: { id: params.id } })
     if (!target) {
       return NextResponse.json({ error: 'Usuário não encontrado' }, { status: 404 })
+    }
+
+    // Troca de grupo (body com a chave "group", sem senha)
+    if ('group' in body && password === undefined) {
+      const { group } = body
+      if (group != null && group !== '' && !isUserGroup(group)) {
+        return NextResponse.json({ error: 'Grupo inválido' }, { status: 400 })
+      }
+      if (target.role === 'admin') {
+        return NextResponse.json({ error: 'Administrador edita todos os grupos; não precisa de grupo' }, { status: 400 })
+      }
+      const newGroup = isUserGroup(group) ? group : null
+      await prisma.user.update({ where: { id: params.id }, data: { group: newGroup } })
+
+      await logAudit({
+        userId: req.headers.get('x-user-id'),
+        username: req.headers.get('x-user-username') ?? 'desconhecido',
+        action: 'user.group_change',
+        target: target.username,
+        details: { before: target.group, after: newGroup },
+      })
+
+      return NextResponse.json({ ok: true, group: newGroup })
+    }
+
+    if (!password || String(password).length < 6) {
+      return NextResponse.json({ error: 'A senha deve ter pelo menos 6 caracteres' }, { status: 400 })
     }
 
     const passwordHash = await bcrypt.hash(password, 10)

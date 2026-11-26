@@ -2,12 +2,17 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
+import AttendanceTable, { AttendanceField } from '@/components/AttendanceTable'
+import { SHIFTS, Shift } from '@/lib/structure'
+import { deptLabel } from '@/lib/labels'
+import { DeptShiftData, buildMixedDeptShiftData, getPrevDayStr, toLocalDateStr } from '@/lib/utils'
 
 type AuditAction =
   | 'attendance.update'
   | 'user.create'
   | 'user.delete'
   | 'user.password_reset'
+  | 'user.group_change'
   | 'user.change_password'
 
 interface AuditLogEntry {
@@ -25,6 +30,7 @@ const ACTION_LABELS: Record<string, { label: string; color: string }> = {
   'user.create': { label: 'Usuário criado', color: 'bg-green-100 text-green-700' },
   'user.delete': { label: 'Usuário excluído', color: 'bg-red-100 text-red-700' },
   'user.password_reset': { label: 'Senha redefinida (admin)', color: 'bg-amber-100 text-amber-700' },
+  'user.group_change': { label: 'Grupo alterado', color: 'bg-purple-100 text-purple-700' },
   'user.change_password': { label: 'Senha alterada (própria)', color: 'bg-gray-100 text-gray-600' },
 }
 
@@ -33,6 +39,115 @@ const FIELD_LABELS: Record<string, string> = {
   plannedAbsence: 'Aus. plan.',
   unplannedAbsence: 'Falta s/a',
   indeterminateAbsence: 'Diversos',
+}
+
+interface CellRef {
+  deptKey: string
+  shift: Shift
+  field: AttendanceField
+}
+
+const noop = () => {}
+
+function fmtDateTime(iso: string) {
+  return new Date(iso).toLocaleString('pt-BR', {
+    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  })
+}
+
+function fmtDay(ds: string) {
+  const [y, m, d] = ds.split('-')
+  return `${d}/${m}/${y}`
+}
+
+// Popup com o histórico de um campo (setor + turno + coluna) do quadro.
+function CellHistoryModal({ cell, onClose }: { cell: CellRef; onClose: () => void }) {
+  const [entries, setEntries] = useState<AuditLogEntry[] | null>(null)
+  const [error, setError] = useState(false)
+
+  useEffect(() => {
+    const params = new URLSearchParams({ departmentKey: cell.deptKey, shift: cell.shift, limit: '1000' })
+    fetch(`/api/admin/audit-logs?${params.toString()}`, { cache: 'no-store' })
+      .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json() })
+      .then(data => setEntries(data.items))
+      .catch(() => setError(true))
+  }, [cell])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  // Só entram as alterações que de fato mexeram no campo clicado.
+  const changes = (entries ?? [])
+    .map(log => {
+      const d = log.details as any
+      const from: number | null = d?.before ? d.before[cell.field] ?? 0 : null
+      const to: number = d?.after?.[cell.field] ?? 0
+      return { log, from, to, day: d?.date as string | undefined }
+    })
+    .filter(c => (c.from === null ? c.to !== 0 : c.from !== c.to))
+
+  const shiftMeta = SHIFTS.find(s => s.key === cell.shift)
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div
+        className="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col"
+        onClick={e => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+      >
+        <div className="flex items-start justify-between gap-4 p-5 border-b border-gray-200">
+          <div>
+            <h2 className="text-lg font-bold text-blue-900">Histórico de alterações</h2>
+            <p className="text-sm text-gray-600 mt-0.5">
+              {deptLabel(cell.deptKey)} · {shiftMeta?.label} · <strong>{FIELD_LABELS[cell.field]}</strong>
+            </p>
+          </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-700 text-xl leading-none" aria-label="Fechar">×</button>
+        </div>
+
+        <div className="p-5 overflow-y-auto">
+          {error ? (
+            <p className="text-sm text-red-600">Não foi possível carregar o histórico.</p>
+          ) : entries === null ? (
+            <p className="text-sm text-gray-400">Carregando…</p>
+          ) : changes.length === 0 ? (
+            <p className="text-sm text-gray-400">Nenhuma alteração registrada neste campo.</p>
+          ) : (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-gray-500 border-b border-gray-200">
+                  <th className="py-2 pr-3 font-medium">Quando</th>
+                  <th className="py-2 pr-3 font-medium">Quem</th>
+                  <th className="py-2 pr-3 font-medium">Dia do registro</th>
+                  <th className="py-2 font-medium text-right">Alteração</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {changes.map(({ log, from, to, day }) => (
+                  <tr key={log.id}>
+                    <td className="py-2 pr-3 font-mono text-xs text-gray-500 whitespace-nowrap">{fmtDateTime(log.createdAt)}</td>
+                    <td className="py-2 pr-3 font-medium text-gray-800">{log.username}</td>
+                    <td className="py-2 pr-3 text-gray-600 whitespace-nowrap">{day ? fmtDay(day) : '—'}</td>
+                    <td className="py-2 text-right whitespace-nowrap">
+                      {from === null ? (
+                        <span className="text-gray-500">novo → <strong>{to}</strong></span>
+                      ) : (
+                        <span><span className="text-red-600">{from}</span> → <strong className="text-green-700">{to}</strong></span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 function summarizeDetails(log: AuditLogEntry): string {
@@ -69,6 +184,29 @@ export default function AuditLogsPage() {
   const [usernameFilter, setUsernameFilter] = useState('')
   const [expandedId, setExpandedId] = useState<string | null>(null)
 
+  // Quadro principal (somente leitura) + célula aberta no popup de histórico
+  const [boardDate, setBoardDate] = useState(toLocalDateStr(new Date()))
+  const [board, setBoard] = useState<DeptShiftData>({})
+  const [boardError, setBoardError] = useState(false)
+  const [selectedCell, setSelectedCell] = useState<CellRef | null>(null)
+
+  useEffect(() => {
+    let outdated = false
+    setBoardError(false)
+    const prev = getPrevDayStr(boardDate)
+    Promise.all([
+      fetch(`/api/attendance?date=${boardDate}`, { cache: 'no-store' }),
+      fetch(`/api/attendance?date=${prev}`, { cache: 'no-store' }),
+    ])
+      .then(async ([cur, prv]) => {
+        if (!cur.ok || !prv.ok) throw new Error('http')
+        const [curRecs, prvRecs] = await Promise.all([cur.json(), prv.json()])
+        if (!outdated) setBoard(buildMixedDeptShiftData(curRecs, prvRecs))
+      })
+      .catch(() => { if (!outdated) setBoardError(true) })
+    return () => { outdated = true }
+  }, [boardDate])
+
   const fetchLogs = useCallback(async (opts: { reset: boolean; cursor?: string | null }) => {
     if (opts.reset) setLoading(true)
     else setLoadingMore(true)
@@ -89,13 +227,8 @@ export default function AuditLogsPage() {
 
   useEffect(() => { fetchLogs({ reset: true }) }, [fetchLogs])
 
-  const fmtDateTime = (iso: string) =>
-    new Date(iso).toLocaleString('pt-BR', {
-      day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
-    })
-
   return (
-    <main className="p-4 md:p-8 max-w-[1100px] mx-auto space-y-6">
+    <main className="p-4 md:p-8 max-w-[1400px] mx-auto space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-bold text-blue-900">Logs de Auditoria / 監査ログ</h1>
@@ -105,6 +238,36 @@ export default function AuditLogsPage() {
           ← Voltar para Administração
         </Link>
       </div>
+
+      {/* ── Quadro principal ── */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-gray-800">Quadro principal</h2>
+            <p className="text-sm text-gray-500">Clique em um valor para ver o histórico de alterações daquele campo.</p>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Data</label>
+            <input
+              type="date"
+              value={boardDate}
+              onChange={e => e.target.value && setBoardDate(e.target.value)}
+              className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+        </div>
+        {boardError && <p className="text-sm text-red-600">Não foi possível carregar o quadro.</p>}
+        <AttendanceTable
+          data={board}
+          date={boardDate}
+          prevDate={getPrevDayStr(boardDate)}
+          readOnly
+          onCellChange={noop}
+          onCellClick={(deptKey, shift, field) => setSelectedCell({ deptKey, shift, field })}
+        />
+      </div>
+
+      <h2 className="text-lg font-semibold text-gray-800 pt-2">Todas as alterações</h2>
 
       {/* ── Filters ── */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 flex flex-wrap items-end gap-3">
@@ -184,6 +347,8 @@ export default function AuditLogsPage() {
           </>
         )}
       </div>
+
+      {selectedCell && <CellHistoryModal cell={selectedCell} onClose={() => setSelectedCell(null)} />}
     </main>
   )
 }

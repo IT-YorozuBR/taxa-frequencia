@@ -5,6 +5,7 @@ import { findLastDayWithData, ensureCarryForwardToToday, propagateShiftForward }
 import { logAudit } from '@/lib/audit'
 import { deptLabel, shiftLabel } from '@/lib/labels'
 import { validateAttendancePayload } from '@/lib/validation'
+import { canEditDept } from '@/lib/permissions'
 
 // Never let a browser/proxy keep a copy: the table must always show what is in
 // the database right now.
@@ -119,6 +120,18 @@ export async function POST(req: NextRequest) {
 
     const actorId = req.headers.get('x-user-id')
     const actorUsername = req.headers.get('x-user-username') ?? 'desconhecido'
+
+    // Só admin e o grupo dono do setor editam. O grupo vem do banco (não do
+    // JWT) para valer imediatamente após o admin mudar o grupo de alguém.
+    const actor = actorId
+      ? await prisma.user.findUnique({ where: { id: actorId }, select: { role: true, group: true } })
+      : null
+    if (!actor || !canEditDept(actor.role, actor.group, departmentKey)) {
+      return NextResponse.json(
+        { error: `Você não tem permissão para editar ${deptLabel(departmentKey)}` },
+        { status: 403 }
+      )
+    }
 
     const today = getTodayStr()
     const requestDate = new Date(date + 'T00:00:00Z')

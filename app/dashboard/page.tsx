@@ -87,6 +87,7 @@ const DEPT_BAR_COLORS: Record<string, string> = {
   ENG: '#7cb342',   // green
   QA: '#8e24aa',   // purple
   PRENSA: '#00acc1',   // teal
+  FERRAMENTARIA: '#6d4c41',   // brown
   PROD: '#fb8c00',   // orange
   MANUT: '#1a237e',   // navy
   TOTAL: '#e53935',   // red
@@ -114,7 +115,7 @@ function SingleShiftChart({ title, subtitle, bars, dateLabel }: SingleShiftChart
   }))
 
   return (
-    <div className="flex-1 min-w-[380px]">
+    <div className="flex-1 min-w-0">
       {/* Date header */}
       <div className="text-center mb-1">
         <div className="text-xl font-bold text-gray-900 tracking-wide">{dateLabel}</div>
@@ -123,13 +124,16 @@ function SingleShiftChart({ title, subtitle, bars, dateLabel }: SingleShiftChart
       <ResponsiveContainer width="100%" height={340}>
         <BarChart
           data={chartData}
-          margin={{ top: 10, right: 16, left: 0, bottom: 4 }}
-          barCategoryGap="28%"
+          margin={{ top: 10, right: 8, left: 0, bottom: 40 }}
+          barCategoryGap="40%"
         >
           <CartesianGrid strokeDasharray="2 2" vertical={false} stroke="#e5e7eb" />
           <XAxis
             dataKey="label"
             tick={{ fontSize: 10, fontWeight: 700, fill: '#374151' }}
+            angle={-40}
+            textAnchor="end"
+            height={60}
             tickLine={false}
             axisLine={{ stroke: '#d1d5db' }}
             interval={0}
@@ -149,7 +153,7 @@ function SingleShiftChart({ title, subtitle, bars, dateLabel }: SingleShiftChart
             }
             cursor={{ fill: 'rgba(0,0,0,0.04)' }}
           />
-          <Bar dataKey="rate" radius={[2, 2, 0, 0]} isAnimationActive={false}>
+          <Bar dataKey="rate" radius={[2, 2, 0, 0]} isAnimationActive={false} maxBarSize={64}>
             {chartData.map((d, i) => (
               <Cell key={i} fill={d.color} />
             ))}
@@ -177,7 +181,7 @@ function PresenceChartPanel({ loading, data, selectedDate }: PresenceChartPanelP
       {loading || !data ? (
         <Spinner />
       ) : (
-        <div className="flex flex-col md:flex-row gap-6 md:gap-8 md:overflow-x-auto md:pb-2">
+        <div className="flex flex-col md:flex-row gap-6 md:gap-8">
           <SingleShiftChart
             title="1º Turno"
             subtitle="PRESENÇA 1º TURNO"
@@ -362,8 +366,8 @@ function ComparisonChart({ title, badge, loading, comp, selectedDate }: Comparis
             <BarChart
               data={comp!.data}
               margin={{ top: 18, right: 16, left: 0, bottom: 4 }}
-              barCategoryGap="28%"
-              barGap={3}
+              barCategoryGap="40%"
+              barGap={6}
             >
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
               <XAxis
@@ -519,12 +523,35 @@ export default function DashboardPage() {
     setLoadingSummary(false)
   }, [])
 
-  const fetchTrend = useCallback(async (date: string) => {
+  // ── Filtros do gráfico de tendência (período + setor) ──
+  const [trendPreset, setTrendPreset] = useState<string>('30') // '7'|'15'|'30'|'60'|'90'|'custom'
+  const [trendDept, setTrendDept] = useState<string>('') // '' = todos os setores
+  const [trendCustomStart, setTrendCustomStart] = useState(() => {
+    const d = new Date()
+    d.setDate(d.getDate() - 29)
+    return toLocalDateStr(d)
+  })
+  const [trendCustomEnd, setTrendCustomEnd] = useState(todayStr())
+
+  const fetchTrend = useCallback(async (date: string, preset: string, dept: string, cStart: string, cEnd: string) => {
+    const params = new URLSearchParams()
+    if (preset === 'custom') {
+      if (cStart > cEnd) return
+      params.set('startDate', cStart)
+      params.set('endDate', cEnd)
+    } else {
+      params.set('endDate', date)
+      params.set('days', preset)
+    }
+    if (dept) params.set('dept', dept)
     setLoadingTrend(true)
-    const res = await fetch(`/api/dashboard/trend?endDate=${date}&days=30`)
-    const d = await res.json()
-    setTrend(d)
-    setLoadingTrend(false)
+    try {
+      const res = await fetch(`/api/dashboard/trend?${params.toString()}`)
+      const d = await res.json()
+      setTrend(Array.isArray(d) ? d : [])
+    } finally {
+      setLoadingTrend(false)
+    }
   }, [])
 
   const fetchDeptComp = useCallback(async (date: string) => {
@@ -553,11 +580,14 @@ export default function DashboardPage() {
 
   useEffect(() => {
     fetchSummary(selectedDate)
-    fetchTrend(selectedDate)
     fetchDeptComp(selectedDate)
     fetchDeptCompDay(selectedDate)
     fetchPresenceChart(selectedDate)
-  }, [selectedDate, fetchSummary, fetchTrend, fetchDeptComp, fetchDeptCompDay, fetchPresenceChart])
+  }, [selectedDate, fetchSummary, fetchDeptComp, fetchDeptCompDay, fetchPresenceChart])
+
+  useEffect(() => {
+    fetchTrend(selectedDate, trendPreset, trendDept, trendCustomStart, trendCustomEnd)
+  }, [selectedDate, trendPreset, trendDept, trendCustomStart, trendCustomEnd, fetchTrend])
 
   // ── Derived data ──────────────────────────────────────────────────────────
 
@@ -622,6 +652,15 @@ export default function DashboardPage() {
     ...t,
     label: new Date(t.date + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }),
   }))
+
+  // Piso do eixo Y dinâmico: um setor isolado pode cair bem abaixo de 80%
+  const trendRates = trend.map(t => t.attendanceRate).filter((r): r is number => r != null)
+  const trendMin = trendRates.length ? Math.min(...trendRates) : 1
+  const trendYMin = trendMin < 0.8 ? Math.max(0, Math.floor((trendMin - 0.02) * 10) / 10) : 0.8
+  const trendYTicks = Array.from(new Set([
+    ...Array.from({ length: Math.round((1 - trendYMin) / 0.05) + 1 }, (_, i) => +(trendYMin + i * 0.05).toFixed(2)),
+    0.95,
+  ])).sort((a, b) => a - b)
 
   const formatDisplayDate = (ds: string) => {
     const d = new Date(ds + 'T12:00:00')
@@ -735,7 +774,56 @@ export default function DashboardPage() {
 
         {/* Trend line — 2/3 width */}
         <div className="xl:col-span-2">
-          <SectionCard title={`Taxa de Presença — Últimos 30 dias  |  出勤率推移`}>
+          <SectionCard
+            title={`Taxa de Presença — ${trendPreset === 'custom' ? 'Período personalizado' : `Últimos ${trendPreset} dias`}${trendDept ? ` — ${DEPT_LABELS[trendDept] ?? trendDept}` : ''}  |  出勤率推移`}
+          >
+            {/* Filtros: período + setor */}
+            <div className="flex flex-wrap items-center gap-3 mb-4 text-sm">
+              <label className="text-gray-700 font-medium">Período:</label>
+              <select
+                value={trendPreset}
+                onChange={e => setTrendPreset(e.target.value)}
+                className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="7">Últimos 7 dias</option>
+                <option value="15">Últimos 15 dias</option>
+                <option value="30">Últimos 30 dias</option>
+                <option value="60">Últimos 60 dias</option>
+                <option value="90">Últimos 90 dias</option>
+                <option value="custom">Personalizado…</option>
+              </select>
+              {trendPreset === 'custom' && (
+                <>
+                  <input
+                    type="date"
+                    value={trendCustomStart}
+                    max={trendCustomEnd}
+                    onChange={e => setTrendCustomStart(e.target.value)}
+                    className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <span className="text-gray-500">até</span>
+                  <input
+                    type="date"
+                    value={trendCustomEnd}
+                    min={trendCustomStart}
+                    max={todayStr()}
+                    onChange={e => setTrendCustomEnd(e.target.value)}
+                    className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </>
+              )}
+              <label className="text-gray-700 font-medium ml-2">Setor:</label>
+              <select
+                value={trendDept}
+                onChange={e => setTrendDept(e.target.value)}
+                className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">Todos os setores</option>
+                {Object.entries(DEPT_LABELS).map(([key, label]) => (
+                  <option key={key} value={key}>{label}</option>
+                ))}
+              </select>
+            </div>
             {loadingTrend ? <Spinner /> : (
               <ResponsiveContainer width="100%" height={280}>
                 <LineChart data={trendDisplay} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
@@ -743,13 +831,13 @@ export default function DashboardPage() {
                   <XAxis
                     dataKey="label"
                     tick={{ fontSize: 10 }}
-                    interval={4}
+                    interval={Math.max(0, Math.ceil(trendDisplay.length / 8) - 1)}
                     tickLine={false}
                   />
                   <YAxis
                     tickFormatter={fmtTick}
-                    domain={[0.8, 1]}
-                    ticks={[0.8, 0.85, 0.9, 0.95, 1.0]}
+                    domain={[trendYMin, 1]}
+                    ticks={trendYTicks}
                     tick={{ fontSize: 10 }}
                     width={42}
                     tickLine={false}

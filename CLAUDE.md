@@ -1,5 +1,17 @@
 # Contexto do projeto
 
+## Grupos de usuário (permissão de edição por agrupamento) — 2026-10-19
+
+`User.group` (nullable): `outros | pcp | eng | prensa | producao`. Só **admin** e o usuário
+do grupo dono da linha editam; `lib/permissions.ts` → `canEditDept(role, group, deptKey)`
+(mapeia `TABLE_ROWS[].group` → grupo). **Manutenção e Qualidade não têm grupo → só admin
+edita.** Usuário sem grupo = somente leitura. Checagem real no `POST /api/attendance`
+(403), lendo o grupo **do banco** (não do JWT, pra valer sem novo login); a UI só espelha
+(`canEditDept` prop em `AttendanceTable`, `/api/auth/me` devolve `group`). Admin define o
+grupo ao criar conta e troca na lista (`PATCH /api/admin/users/[id]` com `{group}`,
+audit `user.group_change`). Requer `prisma db push` (coluna nova `group`, nullable —
+usuários existentes ficam sem grupo, ou seja, só leitura, até o admin atribuir).
+
 ## ⚠️ Bug: pasta `app/admin/logs/` era ignorada pelo git — CORRIGIDO em 2026-08-21
 
 O `.gitignore` do projeto já tinha (antes de qualquer mudança minha) uma regra genérica

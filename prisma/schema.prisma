@@ -29,6 +29,7 @@ model User {
   username     String   @unique
   passwordHash String
   role         String   @default("user") // "admin" | "user"
+  group        String?  // "outros" | "pcp" | "eng" | "prensa" | "producao" — null = só leitura (admin ignora)
   createdAt    DateTime @default(now())
 }
 

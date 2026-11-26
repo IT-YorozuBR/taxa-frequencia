@@ -11,6 +11,7 @@ vi.mock('@/lib/prisma', () => ({
       update: vi.fn(),
       upsert: vi.fn(),
     },
+    user: { findUnique: vi.fn() },
   },
 }))
 vi.mock('@/lib/audit', () => ({ logAudit: vi.fn().mockResolvedValue(undefined) }))
@@ -23,6 +24,8 @@ const db = prisma.dailyAttendance as unknown as Record<
   'count' | 'findMany' | 'createMany' | 'findUnique' | 'update' | 'upsert',
   ReturnType<typeof vi.fn>
 >
+
+const userFindUnique = (prisma as unknown as { user: { findUnique: ReturnType<typeof vi.fn> } }).user.findUnique
 
 // "Hoje" fixo: segunda-feira 2026-10-05, meio-dia em Brasília.
 const NOW = new Date('2026-10-05T15:00:00Z')
@@ -86,6 +89,9 @@ beforeEach(() => {
   db.update.mockImplementation(({ data }: { data: object }) => Promise.resolve({ ...data }))
   db.upsert.mockImplementation(({ create }: { create: object }) => Promise.resolve({ ...create }))
   db.findUnique.mockResolvedValue(null)
+  // padrão: quem edita é admin (permissões por grupo têm describe próprio)
+  userFindUnique.mockReset()
+  userFindUnique.mockResolvedValue({ role: 'admin', group: null })
   vi.mocked(logAudit).mockClear()
 })
 afterEach(() => {
@@ -302,5 +308,42 @@ describe('POST /api/attendance — onde grava e propagação', () => {
     expect(audit.username).toBe('tester')
     expect(audit.userId).toBe('u1')
     expect(JSON.stringify(audit)).not.toMatch(/password|hash/i)
+  })
+})
+
+describe('POST /api/attendance — permissão por grupo', () => {
+  const asUser = (group: string | null) => userFindUnique.mockResolvedValue({ role: 'user', group })
+  beforeEach(() => fakeDays({ '2026-10-05': [row('mont', 'day', 99)] }))
+
+  it('usuário do grupo dono do setor edita (Produção -> mont)', async () => {
+    asUser('producao')
+    expect((await post(payload({ departmentKey: 'mont' }))).status).toBe(201)
+  })
+
+  it('usuário de outro grupo é bloqueado (403) e nada é gravado', async () => {
+    asUser('pcp')
+    const res = await post(payload({ departmentKey: 'mont' }))
+    expect(res.status).toBe(403)
+    expect(db.upsert).not.toHaveBeenCalled()
+    expect(db.update).not.toHaveBeenCalled()
+  })
+
+  it('usuário sem grupo não edita nada', async () => {
+    asUser(null)
+    expect((await post(payload({ departmentKey: 'adm' }))).status).toBe(403)
+  })
+
+  it('setor avulso (Manutenção) só admin edita', async () => {
+    asUser('producao')
+    expect((await post(payload({ departmentKey: 'manut' }))).status).toBe(403)
+  })
+
+  it('admin edita qualquer setor, inclusive avulsos', async () => {
+    expect((await post(payload({ departmentKey: 'manut' }))).status).toBe(201)
+  })
+
+  it('usuário apagado do banco após o login é bloqueado', async () => {
+    userFindUnique.mockResolvedValue(null)
+    expect((await post(payload())).status).toBe(403)
   })
 })
