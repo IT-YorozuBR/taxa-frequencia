@@ -333,9 +333,23 @@ describe('POST /api/attendance — permissão por grupo', () => {
     expect((await post(payload({ departmentKey: 'adm' }))).status).toBe(403)
   })
 
-  it('setor avulso (Manutenção) só admin edita', async () => {
+  it('Manutenção: grupo Eng edita, outros grupos não', async () => {
     asUser('producao')
     expect((await post(payload({ departmentKey: 'manut' }))).status).toBe(403)
+    asUser('eng')
+    expect((await post(payload({ departmentKey: 'manut' }))).status).toBe(201)
+  })
+
+  it('grupo Eng edita as 4 linhas: eng, pint_int, manut e qual', async () => {
+    asUser('eng')
+    for (const departmentKey of ['eng', 'pint_int', 'manut', 'qual']) {
+      expect((await post(payload({ departmentKey }))).status).toBe(201)
+    }
+  })
+
+  it('Qualidade: outros grupos não editam', async () => {
+    asUser('producao')
+    expect((await post(payload({ departmentKey: 'qual' }))).status).toBe(403)
   })
 
   it('admin edita qualquer setor, inclusive avulsos', async () => {

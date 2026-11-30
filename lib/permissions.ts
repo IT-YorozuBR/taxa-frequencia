@@ -1,7 +1,7 @@
 import { TABLE_ROWS } from '@/lib/structure'
 
 // Grupos de usuário = agrupamentos editáveis da tabela. Manutenção e
-// Qualidade são linhas avulsas (sem grupo de usuário próprio): só admin edita.
+// Qualidade são linhas avulsas editadas pelo grupo Eng (ver DEPT_OWNER).
 export const USER_GROUPS = [
   { key: 'outros', label: 'Outros', tableGroup: 'OUTROS' },
   { key: 'pcp', label: 'PCP', tableGroup: 'PCP' },
@@ -26,6 +26,10 @@ for (const row of TABLE_ROWS) {
   if (row.type !== 'leaf') continue
   DEPT_OWNER[row.key] = USER_GROUPS.find(g => g.tableGroup === row.group)?.key
 }
+// Manutenção e Qualidade são linhas avulsas, mas quem edita é o grupo Eng
+// (além do admin): Engenharia, Pintura Interna, Manutenção e Qualidade.
+DEPT_OWNER['manut'] = 'eng'
+DEPT_OWNER['qual'] = 'eng'
 
 export function canEditDept(
   role: string | null | undefined,
